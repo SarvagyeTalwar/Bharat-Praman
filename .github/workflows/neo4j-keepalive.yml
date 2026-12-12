@@ -1,0 +1,53 @@
+name: Neo4j AuraDB Keep-Alive
+
+on:
+  schedule:
+    # Runs every 48 hours at 00:00 UTC (safely under the 72-hour pause limit)
+    - cron: "0 0 */2 * *"
+  workflow_dispatch: # Lets you test it manually anytime from the Actions tab
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Neo4j driver
+        run: pip install neo4j
+
+      - name: Ping AuraDB Instances (Write Query)
+        env:
+          NEO4J_URI: ${{ secrets.NEO4J_URI }}
+          NEO4J_USERNAME: ${{ secrets.NEO4J_USERNAME }}
+          NEO4J_PASSWORD: ${{ secrets.NEO4J_PASSWORD }}
+          NEO4J_URI1: ${{ secrets.NEO4J_URI1 }}
+          NEO4J_USERNAME1: ${{ secrets.NEO4J_USERNAME1 }}
+          NEO4J_PASSWORD1: ${{ secrets.NEO4J_PASSWORD1 }}
+        run: |
+          python - <<'EOF'
+          import os
+          from neo4j import GraphDatabase
+
+          targets = [
+              ("Instance01", os.getenv("NEO4J_URI"), os.getenv("NEO4J_USERNAME"), os.getenv("NEO4J_PASSWORD")),
+              ("Instance02", os.getenv("NEO4J_URI1"), os.getenv("NEO4J_USERNAME1"), os.getenv("NEO4J_PASSWORD1")),
+          ]
+
+          query = """
+          MERGE (k:KeepAlive {id: 'aura_sentinel'})
+          SET k.last_ping = datetime()
+          RETURN k.last_ping AS ts
+          """
+
+          for label, uri, user, pwd in targets:
+              if not (uri and user and pwd):
+                  print(f"[{label}] skipped (missing secret)")
+                  continue
+              with GraphDatabase.driver(uri, auth=(user, pwd)) as driver:
+                  with driver.session() as session:
+                      ts = session.run(query).single()["ts"]
+                      print(f"[{label}] alive at {ts}")
+          EOF
